@@ -36,6 +36,17 @@ var Perms = []string{"none", "read", "write", "admin", "owner"}
 
 const NetTimeout = 10 * time.Minute
 
+// skipCI matches the strings that make Forgejo start no workflow for a commit, as
+// its default SKIP_WORKFLOW_STRINGS lists them.
+var skipCI = regexp.MustCompile(`\[(skip ci|ci skip|no ci|skip actions|actions skip)\]`)
+
+// mergeMessage is the message of a PR's merge commit. Forgejo starts no workflow
+// for a pushed commit whose message asks to skip CI, so a title that does must not
+// carry it into the commit the queue needs tested.
+func mergeMessage(number int, title string) string {
+	return fmt.Sprintf("Merge #%d: %s (murasame)", number, skipCI.ReplaceAllString(title, "($1)"))
+}
+
 var stopNoise = regexp.MustCompile(`log: .*?\.log\b|\b\d+\b`)
 
 func StopKey(why string) string { return stopNoise.ReplaceAllString(why, "#") }
@@ -1455,7 +1466,7 @@ func (s *Service) runBatch(batch []*store.PR) {
 	items := make([]engine.Item, len(started))
 	for i, pr := range started {
 		items[i] = engine.NewItem(fmt.Sprintf("#%d", pr.Number), fmt.Sprintf("refs/murasame/pr/%d", pr.Number),
-			fmt.Sprintf("Merge #%d: %s (murasame)", pr.Number, pr.Title), fmt.Sprintf("pr-%d", pr.Number))
+			mergeMessage(pr.Number, pr.Title), fmt.Sprintf("pr-%d", pr.Number))
 	}
 	cfg := s.Cfg.Copy()
 	cfg.Target = []string{t}

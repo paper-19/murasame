@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -45,6 +46,9 @@ const (
 	ciNoRunner
 )
 
+// skipStrings is Forgejo's default SKIP_WORKFLOW_STRINGS.
+var skipStrings = []string{"[skip ci]", "[ci skip]", "[no ci]", "[skip actions]", "[actions skip]"}
+
 type ciRun struct {
 	n, polls int
 	done     bool
@@ -53,7 +57,8 @@ type ciRun struct {
 // FakeForge is an in-memory Forgejo API backed by a bare git repository. Each push
 // to the staging branch starts a CI run for the pushed commit, as a workflow on
 // push would; the run advances when the queue reads the commit's statuses. A tree
-// with a file named BROKEN fails, any other tree passes.
+// with a file named BROKEN fails, any other tree passes. As on a real Forgejo, a
+// pushed commit whose message asks to skip CI starts no run.
 type FakeForge struct {
 	t        *testing.T
 	Bare     string
@@ -285,6 +290,11 @@ func (f *FakeForge) Statuses(sha string) ([]forgejo.CommitStatus, error) {
 	}
 	pushes := f.stagingPushes(sha)
 	broken := f.Contains(sha, "BROKEN")
+	skips := false
+	if pushes > 0 {
+		msg := git(f.t, f.Bare, "log", "-1", "--format=%B", sha)
+		skips = slices.ContainsFunc(skipStrings, func(s string) bool { return strings.Contains(msg, s) })
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	run := f.runs[sha]
@@ -292,7 +302,7 @@ func (f *FakeForge) Statuses(sha string) ([]forgejo.CommitStatus, error) {
 		run = &ciRun{}
 		f.runs[sha] = run
 	}
-	if f.Mode != ciSilent && pushes > run.n {
+	if f.Mode != ciSilent && !skips && pushes > run.n {
 		run.n, run.polls, run.done = pushes, 0, false
 		f.ciRuns = append(f.ciRuns, sha)
 	}
